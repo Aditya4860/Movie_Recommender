@@ -18,6 +18,8 @@ def app(monkeypatch):
 
 
 def _assert_ok(at: AppTest) -> None:
+    # A script that fails to compile reports no exception; it just renders nothing.
+    assert at.title, "page rendered nothing"
     assert not at.exception, [e.message for e in at.exception]
     assert not at.error, [e.value for e in at.error]
 

@@ -16,7 +16,8 @@ def load_css() -> None:
     """Inject custom CSS for premium aesthetics."""
     css_path = Path(__file__).parent / "assets" / "style.css"
     if css_path.exists():
-        st.markdown(f"<style>{css_path.read_text(encoding="utf-8")}</style>", unsafe_allow_html=True)
+        css = css_path.read_text(encoding="utf-8")
+        st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
 
 load_css()
 

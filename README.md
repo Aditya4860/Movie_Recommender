@@ -1,66 +1,57 @@
-# Movie Recommendation System 🎬
+# CineMatch 🎬
 
-A content-based movie recommendation system built with the TMDB 5000 Movie Dataset. It suggests films with similar genres, plot keywords, leading cast members, and directors.
+A content-based movie recommender built on the TMDB 5000 dataset. Pick a film you liked and CineMatch finds others with a similar story, genres, keywords, cast, and director.
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+**[▶ Try the live app](https://movie-recommender-4860.streamlit.app/)**
+
+[![Tests](https://github.com/Aditya4860/Movie_Recommender/actions/workflows/tests.yml/badge.svg)](https://github.com/Aditya4860/Movie_Recommender/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/Streamlit-App-FF4B4B?logo=streamlit&logoColor=white)
 
-## About the project
-
-This project was created as a BTech machine-learning learning project. It demonstrates a complete content-based recommendation workflow: turning raw movie metadata into features, comparing those features mathematically, and presenting useful recommendations in a simple web interface.
-
-The primary goal of this system is to help users discover new movies based on their favorite titles. By analyzing the inherent attributes of a movie (like its genre, plot summary, director, and cast), the system identifies and suggests films that share a similar DNA, without relying on collaborative user ratings or historical watch data.
+![CineMatch dashboard](docs/screenshot.png)
 
 ## Features
 
-- **Content-based filtering** using genres, overview, keywords, cast, and director
-- **Cosine similarity** to rank the closest movies
-- **Interactive Streamlit app** with searchable movie selection
-- **Premium UI** with custom CSS, modern typography (Outfit/Inter), and glassmorphism
-- **TMDB API integration** for fetching official movie posters and YouTube trailers
-- **Interactive star ratings** and a personal "My List" to save favorites
-- **Command-line interface** for quick testing
-- Accepts either standard Kaggle TMDB filenames or `movies.csv` / `credits.csv`
-
-## Project structure
-
-```text
-movie-recommendation-system/
-├── app.py                 # Streamlit entry point
-├── app_pages/             # Dashboard, Recommend, Explore, My list, About
-├── api/main.py            # FastAPI service
-├── src/                   # Preprocessing, model, persistence, UI helpers
-├── models/                # Prebuilt model artifacts (committed)
-├── scripts/               # build_model.py, evaluate_models.py
-├── data/                  # TMDB CSV files (only needed to rebuild)
-├── tests/
-└── requirements.txt       # requirements-dev.txt adds the test tools
-```
-
-## Dataset
-
-You only need the raw dataset to rebuild the model; running the app does not require it. Download the [TMDB 5000 Movie Dataset](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata) and place these two files in `data/`:
-
-- `tmdb_5000_movies.csv` (or `movies.csv`)
-- `tmdb_5000_credits.csv` (or `credits.csv`)
-
-The dataset includes metadata such as genres, plot overview, keywords, budget, revenue, cast, and crew. Dataset files are intentionally excluded from Git because they are large and externally hosted.
+- **Recommendations** from 4,803 films, with a match score for each result
+- **Two models to compare:** TF-IDF (default) and a `CountVectorizer` baseline
+- **Explore** by title, genre, release year, and rating, ranked by a weighted rating
+- **My list** and star ratings, kept for the current browser session
+- **Posters and trailers** from the TMDB API (optional)
+- **REST API** built with FastAPI, plus a command-line interface
 
 ## How it works
 
 1. Movie and credit records are merged by TMDB movie ID.
-2. The overview, genres, keywords, top three cast members, and director are cleaned and combined into one text field.
-3. TF-IDF (production) or `CountVectorizer` (baseline) converts the text into vectors.
-4. Cosine similarity scores every movie pair, and the 50 closest films per movie are saved to `models/`.
-5. The app and API look up those precomputed neighbours, so no training happens at run time.
+2. The overview, genres, keywords, top three cast members, and director are combined into one weighted text field per film.
+3. TF-IDF or `CountVectorizer` turns that text into vectors.
+4. Cosine similarity compares every pair of films, and the 50 closest to each are saved in `models/`.
+5. The app and API look up those saved neighbours, so nothing is trained at run time and the raw dataset is not needed to run them.
 
-## Getting started
+| Field | Weight |
+|---|---|
+| Overview | 1× |
+| Cast (top 3) | 2× |
+| Genres, keywords, director | 3× |
 
-### 1. Clone and install
+## Evaluation
+
+Measured on a hand-curated set of 25 seed films ([data/evaluation_set.json](data/evaluation_set.json)):
+
+| Model | P@5 | P@10 | R@5 | R@10 |
+|---|---|---|---|---|
+| CountVectorizer (baseline) | 12.0% | 8.0% | 9.5% | 12.8% |
+| **TF-IDF (production)** | 11.2% | 8.4% | 9.0% | 13.8% |
+| TF-IDF, boosted keywords and director | 12.0% | 7.6% | 10.0% | 12.4% |
+
+The three are close: on a set this small, gaps under one point amount to a single hit. The scores are useful for comparing models, not as a measure of how much people will like the results.
+
+## Run it locally
+
+Requires Python 3.11 or newer.
 
 ```bash
-git clone <your-repository-url>
-cd movie-recommendation-system
+git clone https://github.com/Aditya4860/Movie_Recommender.git
+cd Movie_Recommender
 python -m venv .venv
 ```
 
@@ -74,59 +65,62 @@ Activate the environment:
 source .venv/bin/activate
 ```
 
-Install the packages:
+Install and start the app:
 
 ```bash
 pip install -r requirements.txt
+streamlit run app.py
 ```
 
-### 2. Rebuild the model (optional)
+### Posters and trailers (optional)
 
-The prebuilt model in `models/` works out of the box. After changing the features or weights, place the CSV files in `data/`, then run:
-
-```bash
-python scripts/build_model.py
-```
-
-### 3. Add TMDB API Key (Optional)
-
-To see movie posters and trailers, create a `.env` file in the root directory and add your TMDB API Key:
+Get a free [TMDB API key](https://www.themoviedb.org/settings/api) and put it in a `.env` file in the project root:
 
 ```bash
 TMDB_API_KEY=your_api_key_here
 ```
 
-### 4. Run the web app
+Use the **API Key**, not the API Read Access Token.
 
-```bash
-streamlit run app.py
-```
-
-Streamlit will open the recommender in your browser. Select a title and choose how many recommendations to display.
-
-### Optional: run in the terminal
-
-```bash
-python run_recommender.py "The Dark Knight" --count 5
-```
-
-Example output:
-
-```text
-                  title  similarity
-          The Dark Knight Rises        57.1
-                   Batman Begins        54.3
-```
-
-### Optional: run the API
+## API
 
 ```bash
 uvicorn api.main:app --reload
 ```
 
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Status and model information |
+| `GET /movies?search=batman` | Browse titles, with pagination |
+| `GET /recommend?movie=Inception&k=5` | Up to 20 recommendations for a title |
+
 Interactive docs are at `http://localhost:8000/docs`.
 
-### Tests
+## Rebuild the model
+
+Only needed if you change the features or weights. Download the [TMDB 5000 Movie Dataset](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata), place `tmdb_5000_movies.csv` and `tmdb_5000_credits.csv` in `data/`, then run:
+
+```bash
+python scripts/build_model.py       # rebuild models/
+python scripts/evaluate_models.py   # re-run the benchmark
+```
+
+Commit the updated files in `models/` afterwards.
+
+With the dataset in place, you can also query from the terminal (this uses the `CountVectorizer` baseline unless you add `--method tfidf`):
+
+```bash
+python run_recommender.py "The Dark Knight" --count 3
+```
+
+```text
+                title  similarity
+The Dark Knight Rises        57.6
+        Batman Begins        53.4
+       Batman Returns        39.0
+```
+
+## Tests
 
 ```bash
 pip install -r requirements-dev.txt
@@ -135,41 +129,44 @@ python -m pytest
 
 ## Deployment
 
-### Streamlit Community Cloud
+**Streamlit Community Cloud** (hosts the live app): create an app from this repository with branch `main` and main file `app.py`, choose Python 3.12, and add the key under **Secrets**:
 
-1. Push this repository to GitHub.
-2. At [share.streamlit.io](https://share.streamlit.io), choose **Create app** and select the repository, the `main` branch, and `app.py`.
-3. Under **Advanced settings**, select Python 3.12. For posters and trailers, add this secret:
+```toml
+TMDB_API_KEY = "your_api_key_here"
+```
 
-   ```toml
-   TMDB_API_KEY = "your_api_key_here"
-   ```
-
-### Docker
+**Docker:**
 
 ```bash
 docker build -t cinematch .
-docker run -p 8501:8501 -e TMDB_API_KEY=your_key cinematch
+docker run -p 8501:8501 -e TMDB_API_KEY=your_api_key_here cinematch
 ```
 
-## Technologies used
+## Project structure
 
-- **Python**: Core programming language.
-- **Pandas**: Used for data manipulation, cleaning, and preprocessing of the TMDB dataset (merging dataframes, handling missing values, applying transformations).
-- **Scikit-learn**: Used for machine learning tasks, specifically `TfidfVectorizer`, `CountVectorizer` for text vectorization (creating the bag-of-words model) and `cosine_similarity` for calculating the mathematical similarity between movie vectors.
-- **Streamlit**: Used to build and serve the interactive web frontend for the recommendation engine, allowing users to easily search for and visualize recommendations.
-- **TMDB API**: Used to fetch dynamic multimedia content (movie posters and YouTube trailers) to enrich the user interface.
+```text
+Movie_Recommender/
+├── app.py          # Streamlit entry point
+├── app_pages/      # Dashboard, Recommend, Explore, My list, About
+├── api/            # FastAPI service
+├── src/            # Preprocessing, model, persistence, UI helpers
+├── models/         # Prebuilt model (committed)
+├── scripts/        # Model build and benchmark
+├── data/           # Evaluation set; CSVs go here when rebuilding
+└── tests/
+```
 
-## Future improvements
+## Limitations and future work
 
-- Add collaborative filtering and a hybrid model
+- Recommendations use metadata only, not viewing behaviour, and some are weak. Collaborative filtering and a hybrid model are the natural next step.
+- The dataset is a fixed snapshot, so newer films are missing.
+- My list and ratings are lost when the session ends.
 
 ## Acknowledgments
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-- [TMDB](https://www.themoviedb.org/) for movie metadata
-- The [TMDB 5000 Movie Dataset](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata)
+Movie data comes from [TMDB](https://www.themoviedb.org/) via the [TMDB 5000 Movie Dataset](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata).
 
 ---
 

@@ -15,7 +15,7 @@ st.caption(f"Explore a {len(catalog):,}-title TMDB library with a content-based 
 with st.container(horizontal=True):
     st.metric("Movies in library", f"{len(catalog):,}", border=True)
     st.metric("Genres indexed", str(catalog.explode("genres")["genres"].nunique()), border=True)
-    st.metric("Features compared", "5 signals", border=True, help="Plot overview, genres, keywords, cast, and director")
+    st.metric("Features compared", "7 signals", border=True, help="Plot, genres, keywords, cast, director, writers, and studio")
     st.metric("Saved to my list", str(len(st.session_state.favourites)), border=True)
 
 left, right = st.columns([1.2, 1])
@@ -28,7 +28,7 @@ with left:
 with right:
     with st.container(border=True):
         st.subheader("Start with a favourite")
-        st.write("Pick one film and let the model find titles with similar story, genre, cast, keywords, and director.")
+        st.write("Pick one film and let the model find titles with a similar story, genre, cast, crew, and studio.")
         movie_options = title_labels(catalog)
         selected_id = st.selectbox(
             "Choose a title",

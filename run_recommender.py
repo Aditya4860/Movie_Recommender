@@ -12,9 +12,9 @@ def main() -> None:
     parser.add_argument("--data-dir", default="data", help="Folder containing TMDB CSV files")
     parser.add_argument(
         "--method",
-        choices=["count", "tfidf"],
-        default="count",
-        help="Vectorizer method: 'count' (CountVectorizer, default) or 'tfidf' (TF-IDF)",
+        choices=["hybrid", "count", "tfidf"],
+        default="hybrid",
+        help="Model: 'hybrid' (default), or the 'count' / 'tfidf' bag-of-words baselines",
     )
     args = parser.parse_args()
 

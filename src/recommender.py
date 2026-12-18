@@ -1,9 +1,11 @@
 """Content-based movie recommendation engine for the TMDB 5000 dataset.
 
 This module is responsible ONLY for model logic:
-  - selecting a vectorization method (CountVectorizer or TfidfVectorizer)
-  - fitting on the pre-processed tags produced by src.preprocessing
-  - computing cosine similarity and keeping each movie's nearest neighbours
+  - "hybrid" (production): TF-IDF similarity per metadata field, combined with
+    weights, then ranked with a mild preference for well-rated films from a
+    similar era
+  - "count" / "tfidf" (baselines): one bag of words over the weighted tags
+  - keeping each movie's nearest neighbours
   - returning ranked recommendations
 
 All feature engineering lives in src/preprocessing.py.
@@ -24,7 +26,7 @@ from src.preprocessing import build_feature_frame, build_features
 
 
 # Supported vectorization methods
-VectorizerMethod = Literal["count", "tfidf"]
+VectorizerMethod = Literal["hybrid", "count", "tfidf"]
 
 # Maximum vocabulary size shared across both methods for consistency
 MAX_FEATURES = 5000
@@ -32,6 +34,65 @@ MAX_FEATURES = 5000
 # Neighbours kept per movie.  Storing only these (instead of the full n x n
 # matrix) keeps the model a few MB, small enough to commit and deploy.
 MAX_NEIGHBORS = 50
+
+# Hybrid model settings, chosen on half of the MovieLens benchmark films and
+# checked on the other half (see scripts/evaluate_movielens.py).
+FIELD_WEIGHTS: dict[str, float] = {
+    "overview": 1.0,
+    "genres": 1.0,
+    "keywords": 1.0,
+    "keyword_words": 0.5,
+    "lead_cast": 1.5,  # top 3 billed
+    "cast": 1.5,  # top 6 billed
+    "directors": 1.0,
+    "writers": 1.0,
+    "companies": 1.5,
+}
+_TEXT_FIELDS = {"overview", "keyword_words"}
+# The best-rated film gets at most (1 + floor) / floor = 3x the boost of the
+# worst.  Larger values score higher on MovieLens but recommend famous films
+# that have little to do with the one picked.
+QUALITY_FLOOR = 0.5
+ERA_SCALE_YEARS = 30.0
+_PRIOR_VOTES = 300
+
+
+def _field_similarity(values: pd.Series, is_text: bool) -> np.ndarray | None:
+    """TF-IDF cosine similarity for one field, or None if it is empty."""
+    if is_text:
+        vectorizer = TfidfVectorizer(
+            stop_words="english", sublinear_tf=True, min_df=2 if len(values) > 100 else 1
+        )
+    else:  # each list item (a person, keyword, studio...) is one token
+        vectorizer = TfidfVectorizer(analyzer=lambda items: items)
+    try:
+        vectors = vectorizer.fit_transform(values)
+    except ValueError:  # empty vocabulary
+        return None
+    return (vectors @ vectors.T).toarray().astype(np.float32)
+
+
+def _hybrid_scores(frame: pd.DataFrame) -> np.ndarray:
+    """Score every pair of movies in [0, 1]; row = seed, column = candidate."""
+    scores = np.zeros((len(frame), len(frame)), dtype=np.float32)
+    for name, weight in FIELD_WEIGHTS.items():
+        field_scores = _field_similarity(frame[name], name in _TEXT_FIELDS)
+        if field_scores is not None:
+            scores += weight * field_scores
+    scores /= sum(FIELD_WEIGHTS.values())
+
+    # Both factors only scale the content score, so a film with nothing in
+    # common with the seed stays at zero however good it is.
+    votes = frame["vote_count"].to_numpy(dtype=np.float32)
+    rating = frame["vote_average"].to_numpy(dtype=np.float32)
+    shrunk = (votes * rating + _PRIOR_VOTES * rating.mean()) / (votes + _PRIOR_VOTES)
+    quality = np.clip((shrunk - 5.0) / 3.5, 0.0, 1.0)
+    scores *= (QUALITY_FLOOR + quality) / (QUALITY_FLOOR + 1.0)
+
+    year = frame["year"].astype(float)
+    year = year.fillna(year.median()).fillna(0).to_numpy(dtype=np.float32)
+    scores *= np.exp(-np.abs(year[:, None] - year[None, :]) / ERA_SCALE_YEARS)
+    return scores
 
 
 def _build_vectorizer(method: VectorizerMethod):
@@ -63,7 +124,7 @@ class MovieRecommender:
     movies: pd.DataFrame
     neighbors: np.ndarray
     scores: np.ndarray
-    method: VectorizerMethod = "count"
+    method: VectorizerMethod = "hybrid"
 
     # ------------------------------------------------------------------
     # Constructors
@@ -73,7 +134,7 @@ class MovieRecommender:
     def from_csv(
         cls,
         data_dir: str | Path = "data",
-        method: VectorizerMethod = "count",
+        method: VectorizerMethod = "hybrid",
         weights: dict[str, int] | None = None,
     ) -> "MovieRecommender":
         """Build a recommender from the TMDB CSV files.
@@ -83,8 +144,8 @@ class MovieRecommender:
         data_dir:
             Directory containing the TMDB CSV files.
         method:
-            Vectorization method: ``"count"`` (CountVectorizer, default)
-            or ``"tfidf"`` (TfidfVectorizer).
+            ``"hybrid"`` (default, production), or the ``"count"`` / ``"tfidf"``
+            bag-of-words baselines.
         weights:
             Per-field importance weights passed through to preprocessing.
             Keys: overview, genres, keywords, cast, director.
@@ -98,7 +159,7 @@ class MovieRecommender:
         cls,
         movies: pd.DataFrame,
         credits: pd.DataFrame,
-        method: VectorizerMethod = "count",
+        method: VectorizerMethod = "hybrid",
         weights: dict[str, int] | None = None,
     ) -> "MovieRecommender":
         """Build a recommender from already-loaded DataFrames (mainly for tests)."""
@@ -113,12 +174,14 @@ class MovieRecommender:
     def _fit(
         cls,
         frame: pd.DataFrame,
-        method: VectorizerMethod = "count",
+        method: VectorizerMethod = "hybrid",
     ) -> "MovieRecommender":
-        """Vectorize ``frame['tags']`` and keep the top neighbours per movie."""
-        vectorizer = _build_vectorizer(method)
-        vectors = vectorizer.fit_transform(frame["tags"])
-        sim = cosine_similarity(vectors).astype(np.float32)
+        """Score every pair of movies and keep the top neighbours per movie."""
+        if method == "hybrid":
+            sim = _hybrid_scores(frame)
+        else:
+            vectors = _build_vectorizer(method).fit_transform(frame["tags"])
+            sim = cosine_similarity(vectors).astype(np.float32)
         np.fill_diagonal(sim, -1.0)  # a movie must never recommend itself
 
         k = min(MAX_NEIGHBORS, len(frame) - 1)

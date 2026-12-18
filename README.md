@@ -1,6 +1,6 @@
 # CineMatch 🎬
 
-A content-based movie recommender built on the TMDB 5000 dataset. Pick a film you liked and CineMatch finds others with a similar story, genres, keywords, cast, and director.
+A content-based movie recommender built on the TMDB 5000 dataset. Pick a film you liked and CineMatch finds others with a similar story, genres, keywords, cast, crew, and studio.
 
 **[▶ Try the live app](https://movie-recommender-4860.streamlit.app/)**
 
@@ -13,7 +13,7 @@ A content-based movie recommender built on the TMDB 5000 dataset. Pick a film yo
 ## Features
 
 - **Recommendations** from 4,803 films, with a match score for each result
-- **Two models to compare:** TF-IDF (default) and a `CountVectorizer` baseline
+- **Two models to compare:** the hybrid model (default) and a `CountVectorizer` baseline
 - **Explore** by title, genre, release year, and rating, ranked by a weighted rating
 - **My list** and star ratings, kept for the current browser session
 - **Posters and trailers** from the TMDB API (optional)
@@ -22,28 +22,37 @@ A content-based movie recommender built on the TMDB 5000 dataset. Pick a film yo
 ## How it works
 
 1. Movie and credit records are merged by TMDB movie ID.
-2. The overview, genres, keywords, top three cast members, and director are combined into one weighted text field per film.
-3. TF-IDF or `CountVectorizer` turns that text into vectors.
-4. Cosine similarity compares every pair of films, and the 50 closest to each are saved in `models/`.
-5. The app and API look up those saved neighbours, so nothing is trained at run time and the raw dataset is not needed to run them.
+2. Each field gets its own TF-IDF vectors and cosine similarity, so a long plot summary cannot drown out a shared director or studio.
+3. The field similarities are averaged with these weights:
 
-| Field | Weight |
-|---|---|
-| Overview | 1× |
-| Cast (top 3) | 2× |
-| Genres, keywords, director | 3× |
+   | Field | Weight |
+   |---|---|
+   | Lead cast (top 3), wider cast (top 6), production studios | 1.5 each |
+   | Plot overview, genres, keywords, directors, writers | 1.0 each |
+   | Individual words inside keywords | 0.5 |
+
+4. The result is scaled by a quality factor (at most 3× between the worst and best rated) and a gentle release-era factor. Because these only scale, a film with nothing in common stays at zero.
+5. The 50 best matches per film are saved in `models/`. The app and API look them up, so nothing is trained at run time and the raw dataset is not needed to run them.
 
 ## Evaluation
 
-Measured on a hand-curated set of 25 seed films ([data/evaluation_set.json](data/evaluation_set.json)):
+**MovieLens co-likes:** for each seed film, the relevant films are the 20 most often liked by the same real users. Settings were chosen on half of the seeds; the numbers below come from the other 244.
 
-| Model | P@5 | P@10 | R@5 | R@10 |
-|---|---|---|---|---|
-| CountVectorizer (baseline) | 12.0% | 8.0% | 9.5% | 12.8% |
-| **TF-IDF (production)** | 11.2% | 8.4% | 9.0% | 13.8% |
-| TF-IDF, boosted keywords and director | 12.0% | 7.6% | 10.0% | 12.4% |
+| Model | P@10 | NDCG@10 |
+|---|---|---|
+| **Hybrid (production)** | **18.0%** | **21.6%** |
+| Most liked films, no matching | 11.2% | 10.5% |
+| CountVectorizer (baseline) | 5.7% | 7.7% |
 
-The three are close: on a set this small, gaps under one point amount to a single hit. The scores are useful for comparing models, not as a measure of how much people will like the results.
+**Hand-curated set:** 25 seed films ([data/evaluation_set.json](data/evaluation_set.json)), never used for tuning.
+
+| Model | P@5 | P@10 | R@10 |
+|---|---|---|---|
+| **Hybrid (production)** | **21.6%** | **16.8%** | **27.7%** |
+| CountVectorizer (baseline) | 12.0% | 8.0% | 12.8% |
+| TF-IDF, one bag of words | 11.2% | 8.4% | 13.8% |
+
+MovieLens users skew towards well-known films, so part of the gain comes from the quality factor matching that taste.
 
 ## Run it locally
 
@@ -102,12 +111,13 @@ Only needed if you change the features or weights. Download the [TMDB 5000 Movie
 
 ```bash
 python scripts/build_model.py       # rebuild models/
-python scripts/evaluate_models.py   # re-run the benchmark
+python scripts/evaluate_movielens.py   # main benchmark (downloads MovieLens)
+python scripts/evaluate_models.py      # curated 25-film benchmark
 ```
 
 Commit the updated files in `models/` afterwards.
 
-With the dataset in place, you can also query from the terminal (this uses the `CountVectorizer` baseline unless you add `--method tfidf`):
+With the dataset in place, you can also query from the terminal (add `--method count` for the baseline):
 
 ```bash
 python run_recommender.py "The Dark Knight" --count 3
@@ -115,9 +125,9 @@ python run_recommender.py "The Dark Knight" --count 3
 
 ```text
                 title  similarity
-The Dark Knight Rises        57.6
-        Batman Begins        53.4
-       Batman Returns        39.0
+        Batman Begins        42.9
+The Dark Knight Rises        39.9
+         The Prestige        24.5
 ```
 
 ## Tests
@@ -158,13 +168,15 @@ Movie_Recommender/
 
 ## Limitations and future work
 
-- Recommendations use metadata only, not viewing behaviour, and some are weak. Collaborative filtering and a hybrid model are the natural next step.
+- Recommendations use metadata only, not viewing behaviour. Adding collaborative filtering is the natural next step.
 - The dataset is a fixed snapshot, so newer films are missing.
 - My list and ratings are lost when the session ends.
 
 ## Acknowledgments
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+Evaluation uses the [MovieLens](https://grouplens.org/datasets/movielens/) dataset (F. M. Harper and J. A. Konstan, 2015).
 
 Movie data comes from [TMDB](https://www.themoviedb.org/) via the [TMDB 5000 Movie Dataset](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata).
 

@@ -2,7 +2,7 @@
 
 Builds the recommendation models from the TMDB CSV files and saves them to
 models/.  The output is committed to git, so the deployed app and API start
-instantly and never need the raw CSVs.  TF-IDF is the production model; the
+instantly and never need the raw CSVs.  "hybrid" is the production model; the
 CountVectorizer baseline is saved too so the two can be compared in the UI.
 
 Usage
@@ -50,9 +50,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--method",
-        choices=["count", "tfidf"],
-        default="tfidf",
-        help="Default vectorizer (default: tfidf — recommended by benchmark)",
+        choices=["hybrid", "count"],
+        default="hybrid",
+        help="Default model (default: hybrid — recommended by benchmark)",
     )
     args = parser.parse_args()
 
@@ -66,7 +66,7 @@ def main() -> None:
 
     print("\n[1/2] Training models…")
     t0 = time.perf_counter()
-    methods = sorted(["tfidf", "count"], key=lambda m: m != args.method)
+    methods = sorted(["hybrid", "count"], key=lambda m: m != args.method)
     recommenders = [
         MovieRecommender.from_csv(data_dir=args.data_dir, method=method)
         for method in methods

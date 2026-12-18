@@ -15,7 +15,7 @@ _MISSING_MODEL = "Model files are missing. Run `python scripts/build_model.py` a
 
 
 @st.cache_resource(show_spinner="Loading recommendation engine…")
-def get_recommender(method: VectorizerMethod = "tfidf") -> MovieRecommender:
+def get_recommender(method: VectorizerMethod = "hybrid") -> MovieRecommender:
     """Return the persisted recommender for ``method``."""
     try:
         return load_model(method=method)
@@ -64,7 +64,7 @@ def movie_row(movie: pd.Series, show_add: bool = True, match: float | None = Non
             st.markdown(f"#### {movie['title']}")
             st.caption(f"{year}  ·  {movie.get('genre_label', 'Unclassified')}")
             if match is not None:
-                st.badge(f"{match}% match", icon=":material/target:", color="violet")
+                st.badge(f"Match score {match:.0f}", icon=":material/target:", color="violet")
             st.write(textwrap.shorten(str(movie.get("overview", "")), width=260, placeholder="…"))
             st.caption(
                 f":material/star: {float(movie.get('vote_average', 0)):.1f}/10 "

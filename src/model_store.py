@@ -114,7 +114,7 @@ def load_model(
     FileNotFoundError
         If the expected artifact files are missing.
     """
-    method = method or load_manifest(models_dir).get("method", "tfidf")
+    method = method or load_manifest(models_dir).get("method", "hybrid")
     with np.load(_require(Path(models_dir) / _NEIGHBORS_FILE)) as arrays:
         neighbors = arrays[f"{method}_neighbors"]
         scores = arrays[f"{method}_scores"]

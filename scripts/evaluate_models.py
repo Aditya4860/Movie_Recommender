@@ -37,12 +37,17 @@ from src.recommender import MovieRecommender
 # ---------------------------------------------------------------------------
 MODELS: list[dict] = [
     {
+        "name": "Hybrid (production)",
+        "method": "hybrid",
+        "weights": None,
+    },
+    {
         "name": "CountVectorizer (baseline)",
         "method": "count",
         "weights": None,  # uses DEFAULT_WEIGHTS
     },
     {
-        "name": "TF-IDF (default weights)",
+        "name": "TF-IDF (tag weights)",
         "method": "tfidf",
         "weights": None,  # uses DEFAULT_WEIGHTS
     },
@@ -230,34 +235,10 @@ def main() -> None:
     print(f"  Highest R@{k_values[0]}    : {best_r5_model}")
     print(f"  Fastest latency : {fastest_model}")
 
-    print("""
-  Analysis
-  --------
-  CountVectorizer (baseline) treats all words equally by raw frequency.
-  In a short, structured tags string this means highly common genre tokens
-  (repeated N times due to weighting) dominate, creating broad genre-level
-  matches.  This gives reasonable recall but moderate precision.
-
-  TF-IDF with default weights down-weights tokens that appear across many
-  movies (e.g. common genre labels like "action", "drama"), amplifying the
-  signal from rare, distinctive keywords and character names.  This often
-  yields tighter, more precise matches at the cost of slightly lower recall.
-
-  TF-IDF with boosted keywords/director further amplifies rare, highly
-  specific signals (director name, niche keywords) and should surface
-  strong thematic matches for well-documented films.
-
-  Practical recommendation
-  ------------------------
-  TF-IDF (default weights) is the recommended deployment model because:
-    1. Higher or equivalent precision vs CountVectorizer (rare terms matter).
-    2. Latency is effectively identical to CountVectorizer at this corpus size.
-    3. No additional memory overhead vs CountVectorizer.
-    4. The weighting configuration is simpler and better understood.
-  The boosted variant may improve precision for director-centric queries
-  but risks narrowing results for films with thin metadata.
-  Systematic weight tuning is deferred to the next evaluation phase.
-    """)
+    print(
+        "\n  Note: 25 seeds is a small sample. scripts/evaluate_movielens.py scores the"
+        "\n  saved models against real co-likes and is the basis for model selection.\n"
+    )
 
 
 if __name__ == "__main__":

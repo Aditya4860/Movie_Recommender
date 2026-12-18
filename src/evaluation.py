@@ -27,6 +27,7 @@ without a running recommender instance.
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Callable, Sequence
 
@@ -95,6 +96,24 @@ def recall_at_k(
     relevant_set = set(relevant)
     hits = len(top_k & relevant_set)
     return hits / len(relevant_set)
+
+
+def ndcg_at_k(
+    recommended: Sequence[int],
+    relevant: Sequence[int],
+    k: int,
+) -> float:
+    """NDCG@K with binary relevance: rewards placing hits near the top."""
+    relevant_set = set(relevant)
+    if k <= 0 or not relevant_set:
+        return 0.0
+    gain = sum(
+        1 / math.log2(rank + 2)
+        for rank, movie_id in enumerate(list(recommended)[:k])
+        if movie_id in relevant_set
+    )
+    ideal = sum(1 / math.log2(rank + 2) for rank in range(min(k, len(relevant_set))))
+    return gain / ideal
 
 
 def measure_latency(

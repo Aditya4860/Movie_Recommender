@@ -1,8 +1,8 @@
 {
-  "built_at": "2026-12-18T11:41:46.600852+00:00",
-  "method": "tfidf",
+  "built_at": "2026-12-18T13:32:24.096648+00:00",
+  "method": "hybrid",
   "methods": [
-    "tfidf",
+    "hybrid",
     "count"
   ],
   "weights": {

@@ -1,6 +1,6 @@
 """CineMatch FastAPI service.
 
-Exposes the pre-trained TF-IDF content-based recommendation model via a
+Exposes the prebuilt content-based recommendation model via a
 clean REST API.  The model loads once at startup from models/ and is
 reused for every request — no retraining per request.
 
@@ -79,7 +79,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="CineMatch Recommendation API",
     description=(
-        "Content-based movie recommendation service powered by TF-IDF cosine similarity "
+        "Content-based movie recommendation service powered by field-weighted TF-IDF similarity "
         "on the TMDB 5000 dataset."
     ),
     version="1.0.0",
@@ -108,7 +108,7 @@ class RecommendationItem(BaseModel):
     rank: int = Field(..., description="1-based rank in the result list")
     id: int = Field(..., description="TMDB movie ID of the recommended film")
     title: str = Field(..., description="Recommended movie title")
-    similarity: float = Field(..., description="Cosine similarity score (0–100)")
+    similarity: float = Field(..., description="Match score (0–100) used for ranking")
     genres: list[str] = Field(default_factory=list, description="Genre list")
 
 

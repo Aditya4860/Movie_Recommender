@@ -30,13 +30,13 @@ def test_page_renders(app, page):
     _assert_ok(app)
 
 
-@pytest.mark.parametrize("method", ["tfidf", "count"])
+@pytest.mark.parametrize("method", ["hybrid", "count"])
 def test_recommendations_use_the_selected_vectorizer(app, method):
     app.session_state["recommendation_seed_id"] = 27205  # Inception
     app.session_state["recommendation_method"] = method
     app.switch_page("app_pages/recommend.py").run()
     _assert_ok(app)
-    label = "TF-IDF" if method == "tfidf" else "CountVectorizer"
+    label = "Hybrid" if method == "hybrid" else "CountVectorizer"
     assert any(f"Model: **{label}**" in c.value for c in app.caption)
     assert any(c.value == "MATCH 5" for c in app.caption)
 

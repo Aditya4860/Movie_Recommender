@@ -16,6 +16,7 @@ __pycache__/
 
 # Raw CSVs (large; model artefacts are copied separately)
 data/*.csv
+data/movielens/
 
 # Leftover artifacts from older builds
 models/*.joblib

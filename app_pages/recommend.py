@@ -6,7 +6,7 @@ from src.api import prefetch_media
 from src.catalog import title_labels
 from src.ui import get_catalog, get_recommender, movie_row
 
-_METHOD_LABELS = {"tfidf": "TF-IDF", "count": "CountVectorizer"}
+_METHOD_LABELS = {"hybrid": "Hybrid", "count": "CountVectorizer"}
 
 st.title("Recommendation studio")
 st.caption("Find films that share meaningful metadata—not just the same genre.")
@@ -30,13 +30,13 @@ with st.form("recommendation_form", border=True):
         "Number of results", [5, 8, 10], default=st.session_state.get("recommendation_count", 5)
     )
     method = st.segmented_control(
-        "Vectorizer",
+        "Model",
         options=list(_METHOD_LABELS),
         format_func=_METHOD_LABELS.get,
-        default=st.session_state.get("recommendation_method", "tfidf"),
+        default=st.session_state.get("recommendation_method", "hybrid"),
         help=(
-            "**TF-IDF** is the production model: it down-weights common words and amplifies "
-            "rare, distinctive terms (director name, niche keywords). "
+            "**Hybrid** compares plot, genres, keywords, cast, director, writers and studio "
+            "separately, then favours well-rated films from a similar era. "
             "**CountVectorizer** is the baseline using raw word frequency (bag-of-words)."
         ),
     )
@@ -46,7 +46,7 @@ with st.form("recommendation_form", border=True):
 
 if submitted and selected_id:
     st.session_state.recommendation_seed_id = selected_id
-    st.session_state.recommendation_method = method or "tfidf"
+    st.session_state.recommendation_method = method or "hybrid"
     st.session_state.recommendation_count = result_count or 5
 
 chosen_id = st.session_state.get("recommendation_seed_id")
@@ -54,7 +54,7 @@ if not chosen_id:
     st.info("Choose a title and build recommendations to begin.", icon=":material/lightbulb:")
     st.stop()
 
-active_method = st.session_state.get("recommendation_method", "tfidf")
+active_method = st.session_state.get("recommendation_method", "hybrid")
 recommender = get_recommender(active_method)
 
 source = catalog.loc[catalog["id"].eq(chosen_id)].iloc[0]

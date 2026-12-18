@@ -51,7 +51,7 @@ class TestHealth:
 
     def test_health_has_model_method(self, client):
         data = client.get("/health").json()
-        assert data["model_method"] in ("count", "tfidf")
+        assert data["model_method"] in ("hybrid", "count")
 
     def test_health_has_corpus_size(self, client):
         data = client.get("/health").json()
@@ -230,4 +230,4 @@ class TestRecommend:
 
     def test_recommend_model_method_field(self, client):
         data = client.get("/recommend?movie=Inception").json()
-        assert data["model_method"] in ("count", "tfidf")
+        assert data["model_method"] in ("hybrid", "count")

@@ -418,3 +418,38 @@ class TestInvalidMovieHandling:
         with pytest.raises(ValueError) as exc_info:
             count_recommender.recommend(bad_id, 5)
         assert str(bad_id) in str(exc_info.value)
+
+
+# ===========================================================================
+# 8. Hybrid (production) model
+# ===========================================================================
+
+class TestHybridModel:
+
+    @pytest.fixture(scope="class")
+    def frame(self, synthetic_movies, synthetic_credits):
+        from src.preprocessing import build_features
+        return build_features(synthetic_movies, synthetic_credits)
+
+    def test_clusters_and_score_range(self, frame):
+        from src.recommender import MovieRecommender
+        results = MovieRecommender._fit(frame, method="hybrid").recommend(1, 9)
+        assert set(results["id"].head(2)) == {2, 3}
+        scores = results["similarity"].tolist()
+        assert scores == sorted(scores, reverse=True)
+        assert all(0.0 <= s <= 100.0 for s in scores)
+
+    def test_rating_breaks_ties_between_equally_similar_films(self, frame):
+        from src.recommender import MovieRecommender
+        frame = frame.copy()
+        frame.loc[frame["id"] == 3, ["vote_average", "vote_count"]] = [9.0, 5000]
+        frame.loc[frame["id"] == 2, ["vote_average", "vote_count"]] = [5.0, 5000]
+        results = MovieRecommender._fit(frame, method="hybrid").recommend(1, 2)
+        assert results["id"].tolist() == [3, 2]
+
+    def test_unrelated_film_is_not_lifted_by_its_rating(self, frame):
+        from src.recommender import MovieRecommender
+        frame = frame.copy()
+        frame.loc[frame["id"] == 10, ["vote_average", "vote_count"]] = [10.0, 100000]
+        results = MovieRecommender._fit(frame, method="hybrid").recommend(1, 9)
+        assert results["id"].head(2).tolist() != [10, 2] and 10 not in results["id"].head(2).tolist()

@@ -13,6 +13,8 @@ models/*.joblib
 
 # Local datasets (too large for this starter repository)
 data/*.csv
+# Downloaded by scripts/evaluate_movielens.py; its licence forbids redistribution
+data/movielens/
 !data/.gitkeep
 
 # Environment files

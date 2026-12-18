@@ -58,6 +58,20 @@ def _extract_names(value: object, limit: int | None = None) -> list[str]:
     return names[:limit] if limit is not None else names
 
 
+_WRITER_JOBS = {"Writer", "Screenplay", "Novel", "Characters", "Story"}
+
+
+def _extract_crew(crew_value: object, jobs: set[str]) -> list[str]:
+    """Return the distinct names of everyone holding one of ``jobs``."""
+    return list(
+        dict.fromkeys(
+            str(person["name"]).replace(" ", "")
+            for person in parse_json_list(crew_value)
+            if isinstance(person, dict) and person.get("job") in jobs and person.get("name")
+        )
+    )
+
+
 def _extract_director(crew_value: object) -> list[str]:
     """Return a one-element list containing the director's name, or []."""
     for person in parse_json_list(crew_value):
@@ -92,7 +106,10 @@ def build_features(
     """Merge and preprocess already-loaded TMDB DataFrames.
 
     Returns a DataFrame with columns:
-        id, title, genres (list[str]), tags (str)
+        id, title, genres (list[str]), tags (str) — the bag-of-words input;
+        overview, keyword_words (str) and keywords, lead_cast, cast,
+        directors, writers, companies (list[str]) — the per-field input;
+        year, vote_average, vote_count — used to rank close matches.
 
     Parameters
     ----------
@@ -160,10 +177,37 @@ def build_features(
 
     frame["tags"] = frame.apply(_make_tags, axis=1)
 
+    # ---- per-field inputs for the hybrid model ------------------------------
+    frame["keywords_list"] = frame["keywords_tokens"]
+    frame["keyword_words"] = frame["keywords"].map(
+        lambda v: " ".join(item.get("name", "") for item in parse_json_list(v))
+    )
+    frame["lead_cast"] = frame["cast_tokens"]
+    frame["cast_wide"] = frame["cast"].map(lambda v: _extract_names(v, limit=6))
+    frame["directors"] = frame["crew"].map(lambda v: _extract_crew(v, {"Director"}))
+    frame["writers"] = frame["crew"].map(lambda v: _extract_crew(v, _WRITER_JOBS))
+
+    # Columns used by the hybrid model that are not needed to build the tags
+    extra = movies.drop_duplicates(subset="id").set_index("id").reindex(frame["id"])
+    nothing = pd.Series([None] * len(frame), index=extra.index)
+    frame["companies"] = [
+        _extract_names(v, limit=3) for v in extra.get("production_companies", nothing)
+    ]
+    frame["year"] = pd.to_datetime(
+        extra.get("release_date", nothing), errors="coerce"
+    ).dt.year.to_numpy()
+    for column in ("vote_average", "vote_count"):
+        frame[column] = pd.to_numeric(extra.get(column, nothing), errors="coerce").fillna(0).to_numpy()
+
     # ---- deduplicate and reset index --------------------------------------
     frame = frame.drop_duplicates(subset="id").reset_index(drop=True)
 
-    # Return only the columns needed by the recommender / display layer
-    return frame[["id", "title", "genres_tokens", "tags"]].rename(
-        columns={"genres_tokens": "genres"}
+    return frame[
+        [
+            "id", "title", "genres_tokens", "tags", "overview", "keyword_words",
+            "keywords_list", "lead_cast", "cast_wide", "directors", "writers",
+            "companies", "year", "vote_average", "vote_count",
+        ]
+    ].rename(
+        columns={"genres_tokens": "genres", "keywords_list": "keywords", "cast_wide": "cast"}
     )

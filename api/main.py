@@ -57,10 +57,9 @@ _state = _AppState()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Load the persisted model into memory before accepting requests."""
-    models_dir = Path("models")
     try:
-        _state.recommender = load_model(models_dir)
-        _state.manifest = load_manifest(models_dir)
+        _state.recommender = load_model()
+        _state.manifest = load_manifest()
         corpus_size = len(_state.recommender.movies)
         print(
             f"[CineMatch API] Model loaded — method={_state.manifest.get('method', 'unknown')}, "
@@ -139,7 +138,10 @@ def _require_model() -> MovieRecommender:
 
 
 def _lookup_by_title(title: str, recommender: MovieRecommender) -> dict:
-    """Case-insensitive title lookup.  Raises 404 if not found."""
+    """Case-insensitive title lookup.  Raises 404 if not found.
+
+    Where several films share a title, the most-voted one wins.
+    """
     query = title.casefold().strip()
     matches = recommender.movies[recommender.movies["title"].str.casefold() == query]
     if matches.empty:
@@ -148,7 +150,7 @@ def _lookup_by_title(title: str, recommender: MovieRecommender) -> dict:
             detail=f"Movie '{title}' was not found in the corpus. "
                    "Use GET /movies to browse available titles.",
         )
-    return matches.iloc[0].to_dict()
+    return matches.sort_values("vote_count", ascending=False).iloc[0].to_dict()
 
 
 # ---------------------------------------------------------------------------
@@ -184,7 +186,7 @@ def list_movies(
     df = rec.movies[["id", "title", "genres"]].copy()
 
     if search:
-        df = df[df["title"].str.contains(search, case=False, na=False)]
+        df = df[df["title"].str.contains(search, case=False, na=False, regex=False)]
 
     total = int(len(df))
     start = (page - 1) * page_size

@@ -11,14 +11,14 @@ __pycache__/
 
 # Secrets — never bake into image
 .env
+.env.*
 .streamlit/secrets.toml
 
 # Raw CSVs (large; model artefacts are copied separately)
 data/*.csv
 
-# Large binary model files (copied explicitly in Dockerfile)
-# Uncomment to exclude and mount them as a volume instead:
-# models/
+# Leftover artifacts from older builds
+models/*.joblib
 
 # Development / documentation
 README.md

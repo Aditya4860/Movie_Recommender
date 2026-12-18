@@ -14,9 +14,9 @@ st.set_page_config(
 
 def load_css() -> None:
     """Inject custom CSS for premium aesthetics."""
-    css_path = Path("assets/style.css")
+    css_path = Path(__file__).parent / "assets" / "style.css"
     if css_path.exists():
-        st.markdown(f"<style>{css_path.read_text()}</style>", unsafe_allow_html=True)
+        st.markdown(f"<style>{css_path.read_text(encoding="utf-8")}</style>", unsafe_allow_html=True)
 
 load_css()
 
@@ -29,6 +29,7 @@ with st.sidebar:
     st.badge("Content-based model", icon=":material/auto_awesome:", color="violet")
     st.space("small")
     st.caption("Built from the TMDB 5000 Movie Dataset")
+    st.caption("This product uses the TMDB API but is not endorsed or certified by TMDB.")
 
 pages = st.navigation(
     {

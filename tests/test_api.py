@@ -1,8 +1,7 @@
 """API tests for CineMatch FastAPI service.
 
 Uses FastAPI's TestClient (which wraps httpx) so no live server is needed.
-The model is loaded from the persisted models/ directory, so
-scripts/build_model.py must have been run before executing these tests.
+The model is loaded from the artifacts committed in models/.
 
 No TMDB API calls are made — recommendations use only the pre-trained
 similarity matrix.
@@ -31,10 +30,6 @@ def client():
     """Create a TestClient that loads the real persisted model once."""
     from fastapi.testclient import TestClient
     from api.main import app
-
-    models_dir = Path("models")
-    if not (models_dir / "recommender.joblib").exists():
-        pytest.skip("Model artifacts not found. Run `python scripts/build_model.py` first.")
 
     with TestClient(app) as c:
         yield c
@@ -116,6 +111,10 @@ class TestMovies:
         assert "title" in movie
         assert "genres" in movie
         assert isinstance(movie["genres"], list)
+
+    def test_movies_search_is_literal_not_regex(self, client):
+        response = client.get("/movies", params={"search": "("})
+        assert response.status_code == 200
 
     def test_movies_page_size_limit(self, client):
         # page_size > 200 should be rejected

@@ -26,18 +26,20 @@ The primary goal of this system is to help users discover new movies based on th
 
 ```text
 movie-recommendation-system/
-├── data/                         # Downloaded TMDB CSV files go here
-├── src/
-│   └── recommender.py             # Feature processing and recommendation engine
-├── app.py                         # Streamlit interface
-├── run_recommender.py             # Command-line interface
-├── requirements.txt
-└── README.md
+├── app.py                 # Streamlit entry point
+├── app_pages/             # Dashboard, Recommend, Explore, My list, About
+├── api/main.py            # FastAPI service
+├── src/                   # Preprocessing, model, persistence, UI helpers
+├── models/                # Prebuilt model artifacts (committed)
+├── scripts/               # build_model.py, evaluate_models.py
+├── data/                  # TMDB CSV files (only needed to rebuild)
+├── tests/
+└── requirements.txt       # requirements-dev.txt adds the test tools
 ```
 
 ## Dataset
 
-Download the [TMDB 5000 Movie Dataset](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata) and place these two files in `data/`:
+You only need the raw dataset to rebuild the model; running the app does not require it. Download the [TMDB 5000 Movie Dataset](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata) and place these two files in `data/`:
 
 - `tmdb_5000_movies.csv` (or `movies.csv`)
 - `tmdb_5000_credits.csv` (or `credits.csv`)
@@ -46,11 +48,11 @@ The dataset includes metadata such as genres, plot overview, keywords, budget, r
 
 ## How it works
 
-1. Movie and credit records are merged by title.
+1. Movie and credit records are merged by TMDB movie ID.
 2. The overview, genres, keywords, top three cast members, and director are cleaned and combined into one text field.
-3. `CountVectorizer` converts the text features to numerical vectors.
-4. Cosine similarity scores every movie pair.
-5. The app returns the highest-scoring similar movies.
+3. TF-IDF (production) or `CountVectorizer` (baseline) converts the text into vectors.
+4. Cosine similarity scores every movie pair, and the 50 closest films per movie are saved to `models/`.
+5. The app and API look up those precomputed neighbours, so no training happens at run time.
 
 ## Getting started
 
@@ -78,9 +80,13 @@ Install the packages:
 pip install -r requirements.txt
 ```
 
-### 2. Add the data
+### 2. Rebuild the model (optional)
 
-Place the two TMDB CSV files in the `data/` directory as described above.
+The prebuilt model in `models/` works out of the box. After changing the features or weights, place the CSV files in `data/`, then run:
+
+```bash
+python scripts/build_model.py
+```
 
 ### 3. Add TMDB API Key (Optional)
 
@@ -112,20 +118,55 @@ Example output:
                    Batman Begins        54.3
 ```
 
+### Optional: run the API
+
+```bash
+uvicorn api.main:app --reload
+```
+
+Interactive docs are at `http://localhost:8000/docs`.
+
+### Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+## Deployment
+
+### Streamlit Community Cloud
+
+1. Push this repository to GitHub.
+2. At [share.streamlit.io](https://share.streamlit.io), choose **Create app** and select the repository, the `main` branch, and `app.py`.
+3. Under **Advanced settings**, select Python 3.12. For posters and trailers, add this secret:
+
+   ```toml
+   TMDB_API_KEY = "your_api_key_here"
+   ```
+
+### Docker
+
+```bash
+docker build -t cinematch .
+docker run -p 8501:8501 -e TMDB_API_KEY=your_key cinematch
+```
+
 ## Technologies used
 
 - **Python**: Core programming language.
 - **Pandas**: Used for data manipulation, cleaning, and preprocessing of the TMDB dataset (merging dataframes, handling missing values, applying transformations).
-- **Scikit-learn**: Used for machine learning tasks, specifically `CountVectorizer` for text vectorization (creating the bag-of-words model) and `cosine_similarity` for calculating the mathematical similarity between movie vectors.
+- **Scikit-learn**: Used for machine learning tasks, specifically `TfidfVectorizer`, `CountVectorizer` for text vectorization (creating the bag-of-words model) and `cosine_similarity` for calculating the mathematical similarity between movie vectors.
 - **Streamlit**: Used to build and serve the interactive web frontend for the recommendation engine, allowing users to easily search for and visualize recommendations.
 - **TMDB API**: Used to fetch dynamic multimedia content (movie posters and YouTube trailers) to enrich the user interface.
 
 ## Future improvements
 
 - Add collaborative filtering and a hybrid model
-- Deploy the application to Streamlit Community Cloud
 
 ## Acknowledgments
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 - [TMDB](https://www.themoviedb.org/) for movie metadata
 - The [TMDB 5000 Movie Dataset](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata)

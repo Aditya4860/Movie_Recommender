@@ -1,57 +1,79 @@
-"""External API integrations for CineMatch."""
+"""TMDB integration (posters and trailers) for the CineMatch interface."""
 
 from __future__ import annotations
 
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from typing import Iterable
+
 import requests
 import streamlit as st
 from dotenv import load_dotenv
+from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
 
 load_dotenv()
 
-# Streamlit secrets take precedence if deployed, otherwise fallback to .env
-TMDB_API_KEY = st.secrets.get("TMDB_API_KEY") or os.getenv("TMDB_API_KEY")
+_NO_MEDIA: dict[str, str | None] = {"poster": None, "trailer": None}
 
 
-@st.cache_data(show_spinner=False, ttl=86400) # Cache for a day
-def fetch_poster_url(movie_id: int) -> str | None:
-    """Fetch the TMDB poster URL for a given movie ID."""
-    if not TMDB_API_KEY:
-        return None
-        
-    url = f"https://api.themoviedb.org/3/movie/{movie_id}?api_key={TMDB_API_KEY}"
+def _get_api_key() -> str | None:
+    """Read the key from Streamlit secrets, falling back to the environment."""
     try:
-        response = requests.get(url, timeout=5)
-        response.raise_for_status()
-        data = response.json()
-        poster_path = data.get("poster_path")
-        if poster_path:
-            return f"https://image.tmdb.org/t/p/w500{poster_path}"
-    except (requests.RequestException, ValueError):
-        pass
-        
-    return None
+        key = st.secrets.get("TMDB_API_KEY")
+    except FileNotFoundError:  # no secrets.toml at all (local runs, Docker)
+        key = None
+    return key or os.getenv("TMDB_API_KEY")
 
 
-@st.cache_data(show_spinner=False, ttl=86400)
-def fetch_trailer_url(movie_id: int) -> str | None:
-    """Fetch the YouTube trailer URL for a given movie ID."""
+TMDB_API_KEY = _get_api_key()
+
+
+@st.cache_data(show_spinner=False, ttl="24h", max_entries=5000)
+def _request_media(movie_id: int) -> dict[str, str | None]:
+    """Fetch poster and trailer in one request.  Errors raise, so are not cached."""
+    response = requests.get(
+        f"https://api.themoviedb.org/3/movie/{movie_id}",
+        params={"api_key": TMDB_API_KEY, "append_to_response": "videos"},
+        timeout=5,
+    )
+    if response.status_code == 404:  # removed from TMDB: a permanent answer
+        return dict(_NO_MEDIA)
+    response.raise_for_status()
+    data = response.json()
+
+    poster = data.get("poster_path")
+    trailer = next(
+        (
+            video["key"]
+            for video in data.get("videos", {}).get("results", [])
+            if video.get("site") == "YouTube" and video.get("type") == "Trailer" and video.get("key")
+        ),
+        None,
+    )
+    return {
+        "poster": f"https://image.tmdb.org/t/p/w500{poster}" if poster else None,
+        "trailer": f"https://www.youtube.com/watch?v={trailer}" if trailer else None,
+    }
+
+
+def fetch_media(movie_id: int) -> dict[str, str | None]:
+    """Return ``{"poster": url, "trailer": url}``; values are None if unavailable."""
     if not TMDB_API_KEY:
-        return None
-        
-    url = f"https://api.themoviedb.org/3/movie/{movie_id}/videos?api_key={TMDB_API_KEY}"
+        return dict(_NO_MEDIA)
     try:
-        response = requests.get(url, timeout=5)
-        response.raise_for_status()
-        data = response.json()
-        results = data.get("results", [])
-        # Look for the first official YouTube trailer
-        for video in results:
-            if video.get("site") == "YouTube" and video.get("type") == "Trailer":
-                key = video.get("key")
-                if key:
-                    return f"https://www.youtube.com/watch?v={key}"
+        return _request_media(int(movie_id))
     except (requests.RequestException, ValueError):
-        pass
-        
-    return None
+        return dict(_NO_MEDIA)
+
+
+def prefetch_media(movie_ids: Iterable[int]) -> None:
+    """Warm the cache for a list of cards in parallel instead of one by one."""
+    if not TMDB_API_KEY:
+        return
+    ctx = get_script_run_ctx()
+    with ThreadPoolExecutor(
+        max_workers=8,
+        initializer=lambda: add_script_run_ctx(threading.current_thread(), ctx),
+    ) as pool:
+        list(pool.map(fetch_media, movie_ids))

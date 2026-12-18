@@ -1,66 +1,50 @@
 """Model artifact persistence for CineMatch.
 
-Handles saving and loading a fitted MovieRecommender to/from disk so that
-the FastAPI service can start instantly without retraining.
-
-Serialization format
---------------------
-We use joblib (ships with scikit-learn) to pickle the model.
-A single file ``models/recommender.joblib`` stores the whole object.
-
-joblib is preferred over pickle for numpy arrays (the similarity matrix)
-because it uses memory-mapped I/O for large arrays, reducing load time
-and peak RSS.
-
-The movies DataFrame is stored as a Parquet sidecar
-``models/movies.parquet`` because:
-  - Parquet is schema-aware and type-safe (avoids pickle subtleties with pandas).
-  - It is fast and compact for columnar tabular data.
-  - It separates the ML matrix (joblib) from metadata (Parquet) cleanly.
-
-Artifact layout
----------------
+Artifact layout (all committed to git, so a deploy needs no CSV files)
+---------------------------------------------------------------------
 models/
-    recommender.joblib   — similarity matrix + method + model metadata
-    movies.parquet       — preprocessed movie catalogue (id, title, genres, tags)
-    manifest.json        — build timestamp, method, weights, corpus size
+    neighbors.npz   — top neighbours and scores per movie, per vectorizer
+    movies.parquet  — display metadata, in the same row order as neighbors.npz
+    manifest.json   — build timestamp, default method, weights, corpus size
+
+Plain NumPy arrays and Parquet are used instead of pickles, so the artifacts
+load across Python and library versions and cannot execute code on load.
 """
 
 from __future__ import annotations
 
 import json
-import warnings
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Sequence
 
-import joblib
 import numpy as np
 import pandas as pd
 
-# Avoid a hard dependency on the full recommender at import time
-# (tests can import model_store without needing the full ML stack).
-MODELS_DIR = Path("models")
+from src.recommender import MovieRecommender
 
-_MATRIX_FILE = "recommender.joblib"
+MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
+
+_NEIGHBORS_FILE = "neighbors.npz"
 _MOVIES_FILE = "movies.parquet"
 _MANIFEST_FILE = "manifest.json"
 
 
-def _ensure_models_dir(models_dir: Path) -> None:
-    models_dir.mkdir(parents=True, exist_ok=True)
-
-
 def save_model(
-    recommender,  # MovieRecommender
+    recommenders: Sequence[MovieRecommender],
+    catalog: pd.DataFrame,
     models_dir: str | Path = MODELS_DIR,
     weights: dict[str, int] | None = None,
 ) -> Path:
-    """Persist a fitted MovieRecommender to ``models_dir``.
+    """Persist fitted recommenders and their display metadata.
 
     Parameters
     ----------
-    recommender:
-        A fitted ``MovieRecommender`` instance.
+    recommenders:
+        Recommenders fitted on the same movies with different vectorizers.
+        The first one is the default (production) model.
+    catalog:
+        Display metadata from ``src.catalog.build_catalog``.
     models_dir:
         Directory to write artifacts into.  Created if absent.
     weights:
@@ -71,83 +55,72 @@ def save_model(
     Path to the manifest JSON file.
     """
     out = Path(models_dir)
-    _ensure_models_dir(out)
+    out.mkdir(parents=True, exist_ok=True)
 
-    # 1. Similarity matrix + method → joblib
-    matrix_path = out / _MATRIX_FILE
-    payload = {
-        "similarity": recommender.similarity,
-        "method": recommender.method,
-    }
-    joblib.dump(payload, matrix_path, compress=3)
+    ids = recommenders[0].movies["id"].to_numpy()
+    arrays: dict[str, np.ndarray] = {}
+    for rec in recommenders:
+        if not np.array_equal(rec.movies["id"].to_numpy(), ids):
+            raise ValueError("All recommenders must be fitted on the same movies.")
+        arrays[f"{rec.method}_neighbors"] = rec.neighbors
+        arrays[f"{rec.method}_scores"] = rec.scores
 
-    # 2. Movie metadata DataFrame → Parquet
-    movies_path = out / _MOVIES_FILE
-    # genres column holds list[str]; convert to JSON string for Parquet compat
-    movies_out = recommender.movies.copy()
-    movies_out["genres"] = movies_out["genres"].map(json.dumps)
-    movies_out.to_parquet(movies_path, index=False)
+    np.savez_compressed(out / _NEIGHBORS_FILE, **arrays)
+    catalog.set_index("id").loc[ids].reset_index().to_parquet(out / _MOVIES_FILE, index=False)
 
-    # 3. Manifest
     manifest = {
         "built_at": datetime.now(timezone.utc).isoformat(),
-        "method": recommender.method,
+        "method": recommenders[0].method,
+        "methods": [rec.method for rec in recommenders],
         "weights": weights or {},
-        "corpus_size": int(len(recommender.movies)),
-        "matrix_shape": list(recommender.similarity.shape),
-        "matrix_dtype": str(recommender.similarity.dtype),
-        "artifacts": {
-            "matrix": _MATRIX_FILE,
-            "movies": _MOVIES_FILE,
-        },
+        "corpus_size": int(len(ids)),
+        "neighbors_per_movie": int(recommenders[0].neighbors.shape[1]),
+        "artifacts": {"neighbors": _NEIGHBORS_FILE, "movies": _MOVIES_FILE},
     }
     manifest_path = out / _MANIFEST_FILE
-    manifest_path.write_text(json.dumps(manifest, indent=2))
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     print(f"[model_store] Saved to {out.resolve()}")
-    print(f"  Matrix : {matrix_path.name}  ({matrix_path.stat().st_size / 1e6:.1f} MB)")
-    print(f"  Movies : {movies_path.name}  ({movies_path.stat().st_size / 1e6:.1f} MB)")
-    print(f"  Manifest: {manifest_path.name}")
+    for name in (_NEIGHBORS_FILE, _MOVIES_FILE):
+        print(f"  {name}  ({(out / name).stat().st_size / 1e6:.1f} MB)")
 
     return manifest_path
 
 
-def load_model(models_dir: str | Path = MODELS_DIR):
-    """Load a previously persisted MovieRecommender from ``models_dir``.
+def _require(path: Path) -> Path:
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Model artifact not found: {path}. "
+            "Run `python scripts/build_model.py` to generate it."
+        )
+    return path
 
-    Returns
-    -------
-    A ``MovieRecommender`` instance reconstructed from disk.
+
+def load_movies(models_dir: str | Path = MODELS_DIR) -> pd.DataFrame:
+    """Load the movie metadata saved with the model."""
+    movies = pd.read_parquet(_require(Path(models_dir) / _MOVIES_FILE))
+    movies["genres"] = movies["genres"].map(list)
+    movies["genre_label"] = movies["genres"].map(lambda g: " • ".join(g) if g else "Unclassified")
+    return movies
+
+
+def load_model(
+    models_dir: str | Path = MODELS_DIR, method: str | None = None
+) -> MovieRecommender:
+    """Load a persisted recommender (the default method unless one is given).
 
     Raises
     ------
     FileNotFoundError
         If the expected artifact files are missing.
     """
-    from src.recommender import MovieRecommender  # local import avoids circularity
-
-    out = Path(models_dir)
-    matrix_path = out / _MATRIX_FILE
-    movies_path = out / _MOVIES_FILE
-
-    for path in (matrix_path, movies_path):
-        if not path.exists():
-            raise FileNotFoundError(
-                f"Model artifact not found: {path}. "
-                "Run `python scripts/build_model.py` to generate it."
-            )
-
-    # Load similarity matrix + method
-    payload = joblib.load(matrix_path)
-    similarity: np.ndarray = payload["similarity"]
-    method: str = payload["method"]
-
-    # Load movie metadata
-    movies = pd.read_parquet(movies_path)
-    # Restore genres from JSON string back to list[str]
-    movies["genres"] = movies["genres"].map(json.loads)
-
-    return MovieRecommender(movies=movies, similarity=similarity, method=method)
+    method = method or load_manifest(models_dir).get("method", "tfidf")
+    with np.load(_require(Path(models_dir) / _NEIGHBORS_FILE)) as arrays:
+        neighbors = arrays[f"{method}_neighbors"]
+        scores = arrays[f"{method}_scores"]
+    return MovieRecommender(
+        movies=load_movies(models_dir), neighbors=neighbors, scores=scores, method=method
+    )
 
 
 def load_manifest(models_dir: str | Path = MODELS_DIR) -> dict:
@@ -155,4 +128,4 @@ def load_manifest(models_dir: str | Path = MODELS_DIR) -> dict:
     path = Path(models_dir) / _MANIFEST_FILE
     if not path.exists():
         return {}
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))

@@ -2,36 +2,66 @@
 
 import streamlit as st
 
+from src.api import prefetch_media
+from src.catalog import with_weighted_rating
 from src.ui import get_catalog, movie_row
+
+_PAGE_SIZE = 12
+
+
+def _show_more() -> None:
+    st.session_state.explore_limit += _PAGE_SIZE
 
 
 st.title("Explore the library")
-st.caption("Filter 5,000 TMDB films by genre, era, rating, and title.")
+
 catalog = get_catalog()
+st.caption(f"Filter {len(catalog):,} TMDB films by genre, era, rating, and title.")
 all_genres = sorted(catalog.explode("genres")["genres"].dropna().unique())
 years = catalog["release_year"].dropna().astype(int)
+year_bounds = (int(years.min()), int(years.max()))
 
-with st.form("explore_filters", border=True):
-    query = st.text_input("Search titles", placeholder="Try: Batman, Matrix, Avatar…")
-    selected_genres = st.multiselect("Genres", all_genres)
-    year_range = st.slider("Release years", int(years.min()), int(years.max()), (int(years.min()), int(years.max())))
-    minimum_rating = st.slider("Minimum TMDB rating", 0.0, 10.0, 6.5, 0.5)
-    apply = st.form_submit_button("Apply filters", type="primary", icon=":material/filter_alt:")
+# Applied filters outlive the widgets, which reset when you leave the page.
+applied = st.session_state.setdefault(
+    "explore_filters",
+    {"query": "", "genres": [], "years": year_bounds, "rating": 6.5},
+)
+st.session_state.setdefault("explore_limit", _PAGE_SIZE)
 
-if apply or "explore_results" not in st.session_state:
-    filtered = catalog.copy()
-    if query:
-        filtered = filtered[filtered["title"].str.contains(query, case=False, na=False)]
-    if selected_genres:
-        filtered = filtered[filtered["genres"].map(lambda items: bool(set(items) & set(selected_genres)))]
-    filtered = filtered[filtered["release_year"].between(year_range[0], year_range[1])]
-    filtered = filtered[filtered["vote_average"] >= minimum_rating]
-    st.session_state.explore_results = filtered.sort_values(["vote_average", "vote_count"], ascending=False)
+with st.form("explore_form", border=True):
+    query = st.text_input("Search titles", value=applied["query"], placeholder="Try: Batman, Matrix, Avatar…")
+    selected_genres = st.multiselect("Genres", all_genres, default=applied["genres"])
+    year_range = st.slider("Release years", *year_bounds, applied["years"])
+    minimum_rating = st.slider("Minimum TMDB rating", 0.0, 10.0, applied["rating"], 0.5)
+    submitted = st.form_submit_button("Apply filters", type="primary", icon=":material/filter_alt:")
 
-results = st.session_state.explore_results
-st.caption(f"{len(results):,} matching movies")
+if submitted:
+    applied = {"query": query.strip(), "genres": selected_genres, "years": year_range, "rating": minimum_rating}
+    st.session_state.explore_filters = applied
+    st.session_state.explore_limit = _PAGE_SIZE
+
+results = catalog[
+    catalog["release_year"].between(*applied["years"]) & (catalog["vote_average"] >= applied["rating"])
+]
+if applied["query"]:
+    results = results[results["title"].str.contains(applied["query"], case=False, na=False, regex=False)]
+if applied["genres"]:
+    wanted = set(applied["genres"])
+    results = results[results["genres"].map(lambda items: bool(wanted & set(items)))]
+
+st.caption(f"{len(results):,} matching movies, best-rated first")
 if results.empty:
     st.info("No films match these filters. Try broadening your search.", icon=":material/search_off:")
-else:
-    for _, movie in results.head(12).iterrows():
-        movie_row(movie)
+    st.stop()
+
+# A weighted score keeps a 10/10 from a single vote off the top of the list.
+scores = with_weighted_rating(catalog)["weighted_rating"]
+ranked = results.loc[scores.loc[results.index].sort_values(ascending=False).index]
+page = ranked.head(st.session_state.explore_limit)
+
+prefetch_media(page["id"])
+for _, movie in page.iterrows():
+    movie_row(movie)
+
+if len(ranked) > len(page):
+    st.button("Show more", icon=":material/expand_more:", on_click=_show_more)

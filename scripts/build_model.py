@@ -1,8 +1,9 @@
 """One-time script to train and persist the selected CineMatch model.
 
-The selected model (TF-IDF with default weights) is built from the TMDB
-CSV files and saved to models/ so the FastAPI service can start instantly
-without retraining.
+Builds the recommendation models from the TMDB CSV files and saves them to
+models/.  The output is committed to git, so the deployed app and API start
+instantly and never need the raw CSVs.  TF-IDF is the production model; the
+CountVectorizer baseline is saved too so the two can be compared in the UI.
 
 Usage
 -----
@@ -13,6 +14,8 @@ This script only needs to be re-run when:
   - The preprocessing logic changes.
   - The feature weights change.
   - The vectorizer method changes.
+
+Commit the updated files in models/ afterwards.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from pathlib import Path
 # Ensure project root is on path when run directly
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from src.catalog import build_catalog
 from src.model_store import save_model
 from src.preprocessing import DEFAULT_WEIGHTS
 from src.recommender import MovieRecommender
@@ -48,7 +52,7 @@ def main() -> None:
         "--method",
         choices=["count", "tfidf"],
         default="tfidf",
-        help="Vectorizer method to use (default: tfidf — recommended by benchmark)",
+        help="Default vectorizer (default: tfidf — recommended by benchmark)",
     )
     args = parser.parse_args()
 
@@ -60,19 +64,20 @@ def main() -> None:
     print(f"  Weights     : {DEFAULT_WEIGHTS}")
     print("=" * 60)
 
-    print("\n[1/2] Training model…")
+    print("\n[1/2] Training models…")
     t0 = time.perf_counter()
-    recommender = MovieRecommender.from_csv(
-        data_dir=args.data_dir,
-        method=args.method,
-        weights=None,  # uses DEFAULT_WEIGHTS from preprocessing.py
-    )
+    methods = sorted(["tfidf", "count"], key=lambda m: m != args.method)
+    recommenders = [
+        MovieRecommender.from_csv(data_dir=args.data_dir, method=method)
+        for method in methods
+    ]
     elapsed = time.perf_counter() - t0
-    print(f"      Done in {elapsed:.1f}s  |  corpus: {len(recommender.movies):,} movies")
+    print(f"      Done in {elapsed:.1f}s  |  corpus: {len(recommenders[0].movies):,} movies")
 
     print("\n[2/2] Saving artifacts…")
     save_model(
-        recommender=recommender,
+        recommenders=recommenders,
+        catalog=build_catalog(args.data_dir),
         models_dir=args.models_dir,
         weights=DEFAULT_WEIGHTS,
     )

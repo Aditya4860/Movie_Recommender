@@ -75,15 +75,29 @@ def build_feature_frame(
     weights: dict[str, int] | None = None,
     cast_limit: int = 3,
 ) -> pd.DataFrame:
-    """Load, merge, and preprocess the TMDB datasets.
+    """Load the TMDB CSV files from ``data_dir`` and preprocess them.
+
+    See :func:`build_features` for the parameters and the returned columns.
+    """
+    movies, credits = load_base_datasets(data_dir)
+    return build_features(movies, credits, weights=weights, cast_limit=cast_limit)
+
+
+def build_features(
+    movies: pd.DataFrame,
+    credits: pd.DataFrame,
+    weights: dict[str, int] | None = None,
+    cast_limit: int = 3,
+) -> pd.DataFrame:
+    """Merge and preprocess already-loaded TMDB DataFrames.
 
     Returns a DataFrame with columns:
         id, title, genres (list[str]), tags (str)
 
     Parameters
     ----------
-    data_dir:
-        Directory containing the TMDB CSV files.
+    movies, credits:
+        The raw TMDB movie and credit tables.
     weights:
         Per-field repetition weights.  Keys: overview, genres, keywords,
         cast, director.  Missing keys fall back to DEFAULT_WEIGHTS.
@@ -91,8 +105,6 @@ def build_feature_frame(
         Maximum number of cast members to include.  Defaults to 3.
     """
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
-
-    movies, credits = load_base_datasets(data_dir)
 
     # ---- validate required columns ----------------------------------------
     required_movies = {"id", "title", "overview", "genres", "keywords"}
@@ -106,9 +118,15 @@ def build_feature_frame(
             f"credits missing: {sorted(missing_c)}"
         )
 
-    # ---- merge on title (inner join to keep only matched rows) -------------
-    credits = credits[["title", "cast", "crew"]].copy()
-    merged = movies.merge(credits, on="title", how="inner")
+    # ---- merge (inner join to keep only matched rows) ----------------------
+    # Titles are not unique in TMDB ("Batman", "The Host", ...), so join on the
+    # movie ID whenever the credits table provides one.
+    if "movie_id" in credits.columns:
+        merged = movies.merge(
+            credits[["movie_id", "cast", "crew"]], left_on="id", right_on="movie_id"
+        )
+    else:
+        merged = movies.merge(credits[["title", "cast", "crew"]], on="title")
     frame = merged[
         ["id", "title", "overview", "genres", "keywords", "cast", "crew"]
     ].copy()
@@ -143,7 +161,7 @@ def build_feature_frame(
     frame["tags"] = frame.apply(_make_tags, axis=1)
 
     # ---- deduplicate and reset index --------------------------------------
-    frame = frame.drop_duplicates(subset="title").reset_index(drop=True)
+    frame = frame.drop_duplicates(subset="id").reset_index(drop=True)
 
     # Return only the columns needed by the recommender / display layer
     return frame[["id", "title", "genres_tokens", "tags"]].rename(

@@ -7,11 +7,9 @@ venv/
 # Jupyter
 .ipynb_checkpoints/
 
-# Generated model files
+# models/ is committed on purpose: the deployed app loads it directly.
 artifacts/
 models/*.joblib
-models/*.parquet
-# Keep manifest for reference
 
 # Local datasets (too large for this starter repository)
 data/*.csv

@@ -1,5 +1,6 @@
 """Saved titles page."""
 
+# pyrefly: ignore [missing-import]
 import streamlit as st
 
 from src.ui import get_catalog, movie_row

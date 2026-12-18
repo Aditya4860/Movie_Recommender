@@ -1,5 +1,6 @@
 """About — transparent technical documentation for the CineMatch ML system."""
 
+import pandas as pd
 import streamlit as st
 
 
@@ -13,7 +14,7 @@ with st.container(border=True):
     st.subheader(":material/database: Data")
     col1, col2, col3 = st.columns(3)
     col1.metric("Dataset", "TMDB 5000")
-    col2.metric("Movies after merge", "4,800")
+    col2.metric("Movies after merge", "4,803")
     col3.metric("Source", "Kaggle / TMDB API")
     st.markdown(
         """
@@ -24,8 +25,8 @@ The dataset consists of two CSV files:
 | `tmdb_5000_movies.csv` | Title, overview, genres, keywords, ratings, runtime, popularity |
 | `tmdb_5000_credits.csv` | Full cast and crew per film |
 
-The two files are **joined on title** (inner join).  Unmatched rows are dropped,
-giving a final corpus of **4,800 deduplicated movies**.
+The two files are **joined on TMDB movie ID** (titles are not unique),
+giving a final corpus of **4,803 movies**.
         """
     )
 
@@ -61,7 +62,7 @@ TMDB CSV files
 Load & cache raw DataFrames
     │
     ▼ src/preprocessing.py  (build_feature_frame)
-Merge movies + credits on title
+Merge movies + credits on movie ID
 Parse JSON-like columns (genres, keywords, cast, crew)
 Extract structured tokens
 Apply per-field repetition weights
@@ -69,11 +70,11 @@ Construct weighted tags string  ←  "action thriller sciencefiction Christopher
     │
     ▼ src/recommender.py  (MovieRecommender._fit)
 Vectorize tags  →  sparse feature matrix  (5,000 features, max_features)
-Compute cosine similarity  →  float32 matrix  (4,800 × 4,800)
+Compute cosine similarity  →  keep the 50 nearest neighbours per movie
     │
     ▼ models/  (src/model_store.py)
-Persist: recommender.joblib (61.8 MB) + movies.parquet (1.8 MB)
-Load once at startup  →  sub-second cold start
+Persist: neighbors.npz (2.4 MB) + movies.parquet (1.2 MB), committed to git
+Load once at startup  →  no CSVs or training needed in production
     │
     ▼ Query
 recommend(movie_id, k)  →  top-K IDs + similarity scores  →  UI / API
@@ -137,8 +138,8 @@ TF-IDF(word, movie) = count(word in movie) × log(N / docs containing word)
 
 - Common words like `action` appear in many films → **down-weighted**.
 - Rare, distinctive words like `inception` or `ChristopherNolan` → **up-weighted**.
-- Produces tighter, more thematic matches than the baseline.
-- **Selected as the production model** after benchmarking.
+- Leans on distinctive terms rather than frequent ones.
+- **Selected as the production model**; it scores close to the baseline on this benchmark.
             """
         )
 
@@ -150,7 +151,7 @@ TF-IDF(word, movie) = count(word in movie) × log(N / docs containing word)
 
 - Stronger for director-centric queries (e.g. "films like Nolan's work").
 - Risk of over-narrowing for films with thin TMDB metadata.
-- Won R@5 by +0.5% over the default TF-IDF but lost P@10 by 0.8%.
+- Won R@5 by 1.0 point over the default TF-IDF but lost P@10 by 0.8.
 - Not selected; systematic tuning deferred to the next phase.
             """
         )
@@ -174,23 +175,17 @@ with st.container(border=True):
     benchmark_data = {
         "Model": [
             "CountVectorizer (baseline)",
-            "**TF-IDF (production)** ✓",
+            "TF-IDF (production) ✓",
             "TF-IDF boosted kw/dir",
         ],
         "Seeds evaluated": [25, 25, 25],
-        "P@5": ["11.2%", "**12.0%**", "12.0%"],
-        "P@10": ["8.0%", "**8.4%**", "7.6%"],
-        "R@5": ["9.0%", "**9.5%**", "10.0%"],
-        "R@10": ["12.8%", "**13.8%**", "12.4%"],
-        "Avg latency": ["0.0017s", "**0.0015s**", "0.0014s"],
+        "P@5": ["12.0%", "11.2%", "12.0%"],
+        "P@10": ["8.0%", "8.4%", "7.6%"],
+        "R@5": ["9.5%", "9.0%", "10.0%"],
+        "R@10": ["12.8%", "13.8%", "12.4%"],
     }
 
-    import pandas as pd
-    st.dataframe(
-        pd.DataFrame(benchmark_data),
-        hide_index=True,
-        use_container_width=True,
-    )
+    st.dataframe(pd.DataFrame(benchmark_data), hide_index=True)
 
     st.markdown(
         """
@@ -212,11 +207,11 @@ with st.container(border=True):
             """
 **Why TF-IDF was chosen over CountVectorizer:**
 
-- Highest P@5 and P@10 — the primary quality metrics for a user-facing product.
-- Equivalent or better recall across both K values.
+- Better P@10 and R@10; CountVectorizer is slightly ahead on P@5 and R@5.
+- With 25 seeds, gaps under one point are a single hit, so treat them as a tie.
 - IDF normalization is a principled improvement: it suppresses the noise from
   common genre tokens that dominate CountVectorizer results.
-- Latency is statistically identical (< 2 ms per query on a standard laptop).
+- Both look up precomputed neighbours, so query latency is identical.
 - No memory or deployment overhead vs CountVectorizer.
             """
         )
@@ -225,7 +220,7 @@ with st.container(border=True):
             """
 **Why not the boosted TF-IDF variant:**
 
-- +0.5% gain in R@5 does not justify the -0.8% loss in P@10.
+- A 1.0 point gain in R@5 does not justify the 0.8 point loss in P@10.
 - Heavier keyword/director weights risk over-fitting to well-documented
   blockbusters while producing poor results for films with sparse metadata.
 - The default weight configuration is simpler and better understood.
@@ -265,7 +260,7 @@ with st.container(border=True):
 - **Manually curated benchmark**: The 25-seed ground-truth set was
   created by a human curator, not from real user interaction logs.
   It reflects one person's opinion of "similar films".
-- **Low absolute metrics are expected**: A P@5 of ~12% is normal for
+- **Low absolute metrics are expected**: A P@5 of ~11–12% is normal for
   content-based systems without user data. The benchmark is useful
   for **comparing models**, not measuring absolute quality.
 - **Small evaluation set**: 25 seeds covers a limited range of genres

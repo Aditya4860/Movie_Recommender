@@ -183,29 +183,43 @@ class TestBuildFeatureFrame:
             MovieRecommender.from_frames(movies=bad_movies, credits=bad_credits)
 
 
+class TestDuplicateTitles:
+    """Different films can share a title; they must be joined on movie ID."""
+
+    def test_same_title_films_keep_their_own_credits(self, synthetic_movies, synthetic_credits):
+        from src.preprocessing import build_features
+
+        movies = synthetic_movies.iloc[[0, 3]].assign(title="Twin")
+        credits = synthetic_credits.iloc[[0, 3]].assign(title="Twin", movie_id=movies["id"].tolist())
+        frame = build_features(movies, credits)
+
+        assert frame["id"].tolist() == [1, 4]
+        assert "dirscifi" in frame.loc[0, "tags"] and "dircrime" not in frame.loc[0, "tags"]
+        assert "dircrime" in frame.loc[1, "tags"]
+
+
 # ===========================================================================
 # 2. MovieRecommender — structure
 # ===========================================================================
 
 class TestRecommenderStructure:
 
-    def test_similarity_matrix_shape(self, count_recommender):
+    def test_neighbor_table_shape(self, count_recommender):
         n = len(count_recommender.movies)
-        assert count_recommender.similarity.shape == (n, n)
+        assert count_recommender.neighbors.shape == (n, n - 1)
+        assert count_recommender.scores.shape == (n, n - 1)
 
-    def test_similarity_matrix_dtype(self, count_recommender):
+    def test_scores_dtype(self, count_recommender):
         import numpy as np
-        assert count_recommender.similarity.dtype == np.float32
+        assert count_recommender.scores.dtype == np.float32
 
-    def test_similarity_diagonal_is_one(self, count_recommender):
-        import numpy as np
-        diag = count_recommender.similarity.diagonal()
-        assert all(abs(v - 1.0) < 1e-5 for v in diag), "Self-similarity should be ~1.0"
+    def test_movie_is_never_its_own_neighbor(self, count_recommender):
+        for row, neighbors in enumerate(count_recommender.neighbors):
+            assert row not in neighbors
 
-    def test_similarity_is_symmetric(self, count_recommender):
+    def test_scores_sorted_best_first(self, count_recommender):
         import numpy as np
-        sim = count_recommender.similarity
-        assert np.allclose(sim, sim.T, atol=1e-5)
+        assert (np.diff(count_recommender.scores, axis=1) <= 0).all()
 
     def test_method_attribute_count(self, count_recommender):
         assert count_recommender.method == "count"
